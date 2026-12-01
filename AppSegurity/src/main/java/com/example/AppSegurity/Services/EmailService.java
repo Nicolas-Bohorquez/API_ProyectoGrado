@@ -1,19 +1,58 @@
 package com.example.AppSegurity.Services;
 
-import jakarta.mail.MessagingException;
-import jakarta.mail.internet.MimeMessage;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.mail.javamail.MimeMessageHelper;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.util.HtmlUtils;
 
 @Service
 public class EmailService {
 
-    @Autowired
-    private JavaMailSender javaMailSender;
+    // Railway bloquea los puertos SMTP salientes en sus planes Free/Trial/Hobby: el correo sale por la API HTTPS de Brevo.
+    @Value("${brevo.api.key:}")
+    private String brevoApiKey;
+
+    @Value("${brevo.sender.email:}")
+    private String senderEmail;
+
+    @Value("${brevo.sender.name:UPC Proctor}")
+    private String senderName;
+
+    private final RestClient restClient = RestClient.create("https://api.brevo.com/v3");
+
+    private void enviarCorreoBrevo(String destinatario, String asunto, String htmlContenido) {
+        if (brevoApiKey == null || brevoApiKey.isBlank() || senderEmail == null || senderEmail.isBlank()) {
+            throw new IllegalStateException("BREVO_API_KEY o BREVO_SENDER_EMAIL no estan configuradas.");
+        }
+        Map<String, Object> body = Map.of(
+                "sender", Map.of("name", senderName, "email", senderEmail),
+                "to", List.of(Map.of("email", destinatario)),
+                "subject", asunto,
+                "htmlContent", htmlContenido
+        );
+        restClient.post()
+                .uri("/smtp/email")
+                .header("api-key", brevoApiKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
+    /** Describe el fallo sin la API Key ni el OTP: código HTTP y cuerpo de Brevo cuando los hay. */
+    private static String describirError(Exception e) {
+        if (e instanceof RestClientResponseException r) {
+            return "HTTP " + r.getStatusCode().value() + " de Brevo: " + r.getResponseBodyAsString();
+        }
+        return e.getMessage();
+    }
 
     /**
      * Todo texto que no haya escrito este archivo (nombre de una persona, el motivo libre que redacta un docente al
@@ -29,15 +68,9 @@ public class EmailService {
     @Async
     public void enviarResolucionApelacion(String correoEstudiante, String nombreEstudiante, String codigoExamen, boolean esAprobada, String motivoProfesor) {
         try {
-            MimeMessage mensaje = javaMailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(mensaje, true, "UTF-8");
-
             String nombreEstudianteSeguro = escapar(nombreEstudiante);
             String codigoExamenSeguro = escapar(codigoExamen);
             String motivoProfesorSeguro = escapar(motivoProfesor);
-
-            helper.setTo(correoEstudiante);
-            helper.setSubject("Resolucion de Segunda Revision - Examen: " + codigoExamen);
 
             String colorEstado = esAprobada ? "#27AE60" : "#C0392B";
             String textoEstado = esAprobada ? "APROBADA (SANCION LEVANTADA)" : "RECHAZADA (SANCION MANTENIDA)";
@@ -68,12 +101,10 @@ public class EmailService {
                     + "</div>"
                     + "</div>";
 
-            helper.setText(htmlTemplate, true);
-            javaMailSender.send(mensaje);
+            enviarCorreoBrevo(correoEstudiante, "Resolucion de Segunda Revision - Examen: " + codigoExamen, htmlTemplate);
 
         } catch (Exception e) {
-            System.err.println("Error enviando el correo a: " + correoEstudiante);
-            e.printStackTrace();
+            System.err.println("Error enviando el correo (Brevo) a: " + correoEstudiante + ": " + describirError(e));
         }
     }
 
@@ -81,12 +112,6 @@ public class EmailService {
     public void enviarCodigoVerificacion(String correo, String nombre, String codigoOtp, String rol) {
         System.out.println("[REGISTRO OTP] Solicitado para " + correo + " (" + rol + ")");
         try {
-            MimeMessage mensaje = javaMailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(mensaje, true, "UTF-8");
-
-            helper.setTo(correo);
-            helper.setSubject("Código de Verificación - Registro UPC Proctor");
-
             String nombreDest = escapar((nombre != null && !nombre.isBlank()) ? nombre : "Usuario Institucional");
             String rolTexto = "PROFESOR".equalsIgnoreCase(rol) ? "Docente / Evaluador" : "Estudiante";
 
@@ -118,11 +143,10 @@ public class EmailService {
                     + "</div>"
                     + "</div>";
 
-            helper.setText(htmlTemplate, true);
-            javaMailSender.send(mensaje);
+            enviarCorreoBrevo(correo, "Código de Verificación - Registro UPC Proctor", htmlTemplate);
             System.out.println("[REGISTRO OTP] Correo enviado exitosamente a " + correo);
         } catch (Exception e) {
-            System.err.println("[REGISTRO OTP ERROR] No se pudo despachar el correo SMTP a " + correo + ": " + e.getMessage());
+            System.err.println("[REGISTRO OTP ERROR] No se pudo despachar el correo (Brevo) a " + correo + ": " + describirError(e));
         }
     }
 
@@ -130,12 +154,6 @@ public class EmailService {
     public void enviarCodigoRecuperacion(String correo, String nombre, String codigoOtp) {
         System.out.println("[RECUPERACIÓN OTP] Solicitado para " + correo);
         try {
-            MimeMessage mensaje = javaMailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(mensaje, true, "UTF-8");
-
-            helper.setTo(correo);
-            helper.setSubject("Restablecimiento de Contraseña - UPC Proctor");
-
             String nombreDest = escapar((nombre != null && !nombre.isBlank()) ? nombre : "Usuario Institucional");
 
             String htmlTemplate = "<div style=\"font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #E0E0E0; border-radius: 6px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.06);\">"
@@ -166,11 +184,10 @@ public class EmailService {
                     + "</div>"
                     + "</div>";
 
-            helper.setText(htmlTemplate, true);
-            javaMailSender.send(mensaje);
+            enviarCorreoBrevo(correo, "Restablecimiento de Contraseña - UPC Proctor", htmlTemplate);
             System.out.println("[RECUPERACIÓN OTP] Correo enviado exitosamente a " + correo);
         } catch (Exception e) {
-            System.err.println("[RECUPERACIÓN OTP ERROR] Fallo envío SMTP a " + correo + ": " + e.getMessage());
+            System.err.println("[RECUPERACIÓN OTP ERROR] Fallo envío (Brevo) a " + correo + ": " + describirError(e));
         }
     }
 }

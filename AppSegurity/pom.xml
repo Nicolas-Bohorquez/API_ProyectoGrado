@@ -90,11 +90,6 @@
                     <groupId>org.springframework.boot</groupId>
                     <artifactId>spring-boot-starter-websocket</artifactId>
                 </dependency>
-                <!-- Soporte para el envio de correos electronicos -->
-                <dependency>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-starter-mail</artifactId>
-                </dependency>
                 <!-- Dependencia obligatoria para que Argon2 pueda encriptar contraseñas -->
                 <dependency>
                     <groupId>org.bouncycastle</groupId>

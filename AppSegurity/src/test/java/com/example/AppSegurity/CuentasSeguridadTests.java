@@ -188,36 +188,52 @@ class CuentasSeguridadTests {
 		assertTrue(segundo.getResponse().getContentAsString().contains("minuto"));
 	}
 
-	// ───────── inscripción masiva: claves aleatorias, no "123456" ─────────
+	// ───────── creación administrativa: claves aleatorias, no "123456" ─────────
 	@Test
-	void laInscripcionMasivaCreaClavesTemporalesAleatoriasYDistintas() throws Exception {
+	void laCreacionAdministrativaGeneraClavesTemporalesAleatoriasYDistintas() throws Exception {
 		String c1 = "6" + Math.abs((sufijo + "a").hashCode() % 100000000), c2 = "5" + Math.abs((sufijo + "b").hashCode() % 100000000);
-		String cuerpo = json.writeValueAsString(List.of(
+		List<Map<String, String>> altas = List.of(
 				Map.of("cedula", c1, "nombre", "Uno", "apellidos", "Nuevo", "email", "uno." + sufijo + "@test.co"),
-				Map.of("cedula", c2, "nombre", "Dos", "apellidos", "Nuevo", "email", "dos." + sufijo + "@test.co")));
+				Map.of("cedula", c2, "nombre", "Dos", "apellidos", "Nuevo", "email", "dos." + sufijo + "@test.co"));
 		estudiantesCreados.add("EST-" + c1); estudiantesCreados.add("EST-" + c2);
-		MvcResult r = mockMvc.perform(post("/api/examenes/" + examen + "/estudiantes/bulk").with(user(emailProf).roles("PROFESOR"))
-				.contentType("application/json").content(cuerpo)).andReturn();
-		assertEquals(200, r.getResponse().getStatus(), r.getResponse().getContentAsString());
-		JsonNode creds = json.readTree(r.getResponse().getContentAsString()).get("credenciales");
-		assertEquals(2, creds.size());
 		Set<String> claves = new HashSet<>();
-		for (JsonNode c : creds) {
-			String clave = c.get("claveTemporal").asText();
+		for (Map<String, String> est : altas) {
+			MvcResult r = mockMvc.perform(post("/api/admin/estudiantes").with(user("admin." + sufijo + "@test.co").roles("PROFESOR", "ADMIN", "SUPERADMIN"))
+					.contentType("application/json").content(json.writeValueAsString(est))).andReturn();
+			assertEquals(200, r.getResponse().getStatus(), r.getResponse().getContentAsString());
+			JsonNode res = json.readTree(r.getResponse().getContentAsString());
+			String clave = res.get("claveTemporal").asText();
 			claves.add(clave);
-			assertEquals(10, clave.length());
+			assertTrue(clave.length() >= 8);
 			assertNotEquals("123456", clave);
-			Estudiante guardado = estudianteRepository.findById(c.get("estudianteId").asText()).orElseThrow();
+			Estudiante guardado = estudianteRepository.findById(res.get("codigo").asText()).orElseThrow();
 			assertTrue(passwordEncoder.matches(clave, guardado.getPasswordHash()), "la clave entregada es la que quedó guardada");
 			assertFalse(passwordEncoder.matches("123456", guardado.getPasswordHash()), "ya no queda la clave por defecto conocida");
-			assertTrue(guardado.isClaveTemporal());
 		}
 		assertEquals(2, claves.size(), "cada estudiante recibe una clave distinta");
+	}
 
-		// Reenviar la misma lista no vuelve a crear cuentas ni a entregar claves
-		MvcResult otra = mockMvc.perform(post("/api/examenes/" + examen + "/estudiantes/bulk").with(user(emailProf).roles("PROFESOR"))
-				.contentType("application/json").content(cuerpo)).andReturn();
-		assertEquals(0, json.readTree(otra.getResponse().getContentAsString()).get("credenciales").size());
+	// ───────── inscripción masiva a examen: valida existencia (soporta Moodle sin cédula) ─────────
+	@Test
+	void laInscripcionMasivaDeExamenValidaExistenciaEInscribePorCorreoYGrupo() throws Exception {
+		String correoInexistente = "noexiste." + sufijo + "@unicesar.edu.co";
+		String loteInvalido = json.writeValueAsString(List.of(
+				Map.of("nombre", "Fantasma", "apellidos", "Moodle", "grupo", "3C", "email", correoInexistente)));
+		MvcResult rechazo = mockMvc.perform(post("/api/examenes/" + examen + "/estudiantes/bulk").with(user(emailProf).roles("PROFESOR"))
+				.contentType("application/json").content(loteInvalido)).andReturn();
+		assertEquals(400, rechazo.getResponse().getStatus(), rechazo.getResponse().getContentAsString());
+		assertTrue(estudianteRepository.findByEmailIgnoreCase(correoInexistente).isEmpty(), "no debe crear cuentas automáticamente");
+
+		String loteMoodleValido = json.writeValueAsString(List.of(
+				Map.of("nombre", "Ana", "apellidos", "Prueba", "grupo", "3B", "email", emailEst)));
+		MvcResult ok = mockMvc.perform(post("/api/examenes/" + examen + "/estudiantes/bulk").with(user(emailProf).roles("PROFESOR"))
+				.contentType("application/json").content(loteMoodleValido)).andReturn();
+		assertEquals(200, ok.getResponse().getStatus(), ok.getResponse().getContentAsString());
+		assertEquals(0, json.readTree(ok.getResponse().getContentAsString()).get("credenciales").size());
+
+		Estudiante inscrito = estudianteRepository.findById(estId).orElseThrow();
+		assertEquals("3B", inscrito.getGrupo());
+		assertTrue(inscrito.getMateriasInscritas().stream().anyMatch(m -> ("MAT" + sufijo).equals(m.getCodigoMateria())));
 	}
 
 	@Test
@@ -296,11 +312,13 @@ class CuentasSeguridadTests {
 		assertEquals(403, refrescar(falso));
 	}
 
-	// ───────── configuración segura por defecto ─────────
+	// ───────── ausencia total de seeders con claves conocidas ─────────
 	@Test
-	void losSeedersConClavesConocidasEstanApagadosPorDefecto() throws Exception {
+	void noExistenSeedersConClavesConocidas() throws Exception {
+		assertFalse(java.nio.file.Files.exists(java.nio.file.Paths.get("src/main/java/com/example/AppSegurity/Config/DataSeeder.java")));
+		assertFalse(java.nio.file.Files.exists(java.nio.file.Paths.get("src/main/java/com/example/AppSegurity/Config/EstudianteDataSeeder.java")));
 		String propiedades = java.nio.file.Files.readString(java.nio.file.Paths.get("src/main/resources/application.properties"));
-		assertTrue(propiedades.contains("app.seeders.enabled=${SEEDERS_ENABLED:false}"), "por defecto deben estar apagados");
+		assertFalse(propiedades.contains("app.seeders.enabled"), "no debe quedar configuración de seeders");
 	}
 
 	@Test

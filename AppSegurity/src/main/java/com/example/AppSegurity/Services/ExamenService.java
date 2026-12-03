@@ -31,14 +31,11 @@ public class ExamenService {
 
     @Autowired
     private com.example.AppSegurity.Repositorys.ProfesorRepository profesorRepository;
-    
-    @Autowired
-    private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
     /**
-     * Inscribe estudiantes en el examen. A los que no tienen cuenta se les crea una con una clave temporal ALEATORIA y
-     * distinta para cada uno (antes todos recibían "123456", así que cualquiera podía entrar como cualquier compañero).
-     * Devuelve las credenciales de las cuentas NUEVAS para que el docente las entregue; el estudiante debe cambiarla al entrar.
+     * Inscribe en el examen únicamente a estudiantes que ya están registrados en el sistema (búsqueda por cédula o correo
+     * institucional, compatible con exportaciones de Moodle). Si algún estudiante de la lista no existe, rechaza el lote
+     * indicando quiénes faltan por registrarse en la aplicación.
      */
     public List<java.util.Map<String, String>> bulkInscribirEstudiantes(String codigoExamen, List<com.example.AppSegurity.Models.Estudiante> estudiantesCsv) {
         List<java.util.Map<String, String>> credencialesNuevas = new ArrayList<>();
@@ -48,82 +45,93 @@ public class ExamenService {
         }
         String materiaCodigo = examen.getMateriaCodigo();
 
-        java.util.Map<String, String> correoPorCedulaEnLote = new java.util.HashMap<>();
+        List<com.example.AppSegurity.Models.Estudiante> porInscribir = new ArrayList<>();
+        List<String> gruposPorInscribir = new ArrayList<>();
+        List<String> noRegistrados = new ArrayList<>();
+        java.util.Set<String> idsEnLote = new java.util.HashSet<>();
+
         for (com.example.AppSegurity.Models.Estudiante est : estudiantesCsv) {
             String cedula = est.getCedula() == null ? "" : est.getCedula().strip();
-            if (cedula.isEmpty()) {
-                throw new ErrorNegocioException("Cada estudiante de la lista debe incluir su cédula.");
-            }
-            est.setCedula(cedula);
             String emailNorm = est.getEmail() == null ? "" : est.getEmail().strip().toLowerCase();
-            if (!emailNorm.isEmpty()) {
-                if (profesorRepository.findByEmailInstitucionalIgnoreCase(emailNorm).isPresent()) {
-                    throw new ErrorNegocioException("El correo " + emailNorm + " pertenece a un docente registrado y no puede asignarse a un estudiante.");
+            String grupo = est.getGrupo() == null ? "" : est.getGrupo().strip();
+
+            if (cedula.isEmpty() && emailNorm.isEmpty()) {
+                throw new ErrorNegocioException("Cada registro debe incluir al menos el correo institucional o la cédula del estudiante.");
+            }
+            if (!emailNorm.isEmpty() && profesorRepository.findByEmailInstitucionalIgnoreCase(emailNorm).isPresent()) {
+                throw new ErrorNegocioException("El correo " + emailNorm + " pertenece a un docente registrado y no puede asignarse a un estudiante.");
+            }
+
+            com.example.AppSegurity.Models.Estudiante encontrado = null;
+            if (!cedula.isEmpty()) {
+                encontrado = estudianteRepository.findByCedula(cedula).orElse(null);
+                if (encontrado != null && !emailNorm.isEmpty() && encontrado.getEmail() != null
+                        && !encontrado.getEmail().strip().equalsIgnoreCase(emailNorm)) {
+                    throw new ErrorNegocioException("El correo " + emailNorm + " no coincide con el registrado para la cédula " + cedula + ".");
                 }
-                for (com.example.AppSegurity.Models.Estudiante conMismoCorreo : estudianteRepository.findByEmailIgnoreCase(emailNorm)) {
-                    if (!cedula.equals(conMismoCorreo.getCedula())) {
-                        throw new ErrorNegocioException("El correo " + emailNorm + " ya está registrado para otro estudiante.");
+            }
+            if (encontrado == null && !emailNorm.isEmpty()) {
+                List<com.example.AppSegurity.Models.Estudiante> porCorreo = estudianteRepository.findByEmailIgnoreCase(emailNorm);
+                if (!porCorreo.isEmpty()) {
+                    encontrado = porCorreo.get(0);
+                    if (!cedula.isEmpty() && encontrado.getCedula() != null
+                            && !encontrado.getCedula().strip().equals(cedula)) {
+                        throw new ErrorNegocioException("La cédula " + cedula + " no coincide con la registrada para el correo " + emailNorm + ".");
                     }
                 }
-                String otraCedula = correoPorCedulaEnLote.putIfAbsent(emailNorm, cedula);
-                if (otraCedula != null && !otraCedula.equals(cedula)) {
-                    throw new ErrorNegocioException("El correo " + emailNorm + " está duplicado para distintas cédulas en la lista.");
-                }
-                est.setEmail(emailNorm);
-            } else {
-                est.setEmail(null);
+            }
+
+            if (encontrado == null) {
+                String nombreCompleto = ((est.getNombre() == null ? "" : est.getNombre().strip()) + " "
+                        + (est.getApellidos() == null ? "" : est.getApellidos().strip())).strip();
+                String identificador = !emailNorm.isEmpty() ? emailNorm : cedula;
+                noRegistrados.add(nombreCompleto.isEmpty() ? identificador : nombreCompleto + " (" + identificador + ")");
+                continue;
+            }
+
+            if (idsEnLote.add(encontrado.getEstudianteId())) {
+                porInscribir.add(encontrado);
+                gruposPorInscribir.add(grupo);
             }
         }
-        
-        for (com.example.AppSegurity.Models.Estudiante est : estudiantesCsv) {
-            java.util.Optional<com.example.AppSegurity.Models.Estudiante> existenteOpt = estudianteRepository.findByCedula(est.getCedula());
-            if (existenteOpt.isPresent()) {
-                com.example.AppSegurity.Models.Estudiante existente = existenteOpt.get();
-                boolean tieneMateria = false;
-                if (existente.getMateriasInscritas() == null) {
-                    existente.setMateriasInscritas(new ArrayList<>());
+
+        if (!noRegistrados.isEmpty()) {
+            int limite = Math.min(noRegistrados.size(), 8);
+            String listado = String.join(", ", noRegistrados.subList(0, limite));
+            if (noRegistrados.size() > limite) {
+                listado += " y " + (noRegistrados.size() - limite) + " más";
+            }
+            throw new ErrorNegocioException("Los siguientes estudiantes no están registrados en UPC SecureExam y deben crear su cuenta primero: " + listado);
+        }
+
+        for (int i = 0; i < porInscribir.size(); i++) {
+            com.example.AppSegurity.Models.Estudiante existente = porInscribir.get(i);
+            String grupo = gruposPorInscribir.get(i);
+            boolean modificado = false;
+
+            if (existente.getMateriasInscritas() == null) {
+                existente.setMateriasInscritas(new ArrayList<>());
+            }
+            boolean tieneMateria = false;
+            for (com.example.AppSegurity.Sub_Clases.Materia m : existente.getMateriasInscritas()) {
+                if (materiaCodigo.equals(m.getCodigoMateria())) {
+                    tieneMateria = true;
+                    break;
                 }
-                for (com.example.AppSegurity.Sub_Clases.Materia m : existente.getMateriasInscritas()) {
-                    if (m.getCodigoMateria().equals(materiaCodigo)) {
-                        tieneMateria = true;
-                        break;
-                    }
-                }
-                if (!tieneMateria) {
-                    com.example.AppSegurity.Sub_Clases.Materia m = new com.example.AppSegurity.Sub_Clases.Materia();
-                    m.setCodigoMateria(materiaCodigo);
-                    m.setNombreMateria("Matricula Masiva");
-                    existente.getMateriasInscritas().add(m);
-                    estudianteRepository.save(existente);
-                }
-            } else {
-                est.setEstudianteId("EST-" + est.getCedula());
-                String claveTemporal = com.example.AppSegurity.Security.GeneradorClaves.claveTemporal();
-                est.setPasswordHash(passwordEncoder.encode(claveTemporal));
-                est.setClaveTemporal(true);
-                est.setEstadoUsuario(com.example.AppSegurity.Enums.EstadoUsuario.ACTIVO);
-                
+            }
+            if (!tieneMateria) {
                 com.example.AppSegurity.Sub_Clases.Materia m = new com.example.AppSegurity.Sub_Clases.Materia();
                 m.setCodigoMateria(materiaCodigo);
                 m.setNombreMateria("Matricula Masiva");
-                
-                List<com.example.AppSegurity.Sub_Clases.Materia> materias = new ArrayList<>();
-                materias.add(m);
-                est.setMateriasInscritas(materias);
-                
-                com.example.AppSegurity.Sub_Clases.Auditoria aud = new com.example.AppSegurity.Sub_Clases.Auditoria();
-                aud.setFechaRegistro(java.time.LocalDateTime.now());
-                est.setAuditoria(aud);
-                
-                estudianteRepository.save(est);
-
-                java.util.Map<String, String> credencial = new java.util.LinkedHashMap<>();
-                credencial.put("estudianteId", est.getEstudianteId());
-                credencial.put("nombre", ((est.getNombre() == null ? "" : est.getNombre()) + " " + (est.getApellidos() == null ? "" : est.getApellidos())).trim());
-                credencial.put("email", est.getEmail());
-                credencial.put("cedula", est.getCedula());
-                credencial.put("claveTemporal", claveTemporal);
-                credencialesNuevas.add(credencial);
+                existente.getMateriasInscritas().add(m);
+                modificado = true;
+            }
+            if (!grupo.isEmpty() && !grupo.equals(existente.getGrupo())) {
+                existente.setGrupo(grupo);
+                modificado = true;
+            }
+            if (modificado) {
+                estudianteRepository.save(existente);
             }
         }
         return credencialesNuevas;

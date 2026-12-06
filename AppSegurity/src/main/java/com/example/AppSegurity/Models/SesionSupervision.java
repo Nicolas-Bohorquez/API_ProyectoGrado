@@ -9,6 +9,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
@@ -16,7 +17,10 @@ import org.springframework.data.mongodb.core.mapping.Document;
 @Setter
 
 @Document(collection = "sesion_examen")
-@CompoundIndex(name = "idx_sesion_examen_estado", def = "{'examenId': 1, 'estadoSesion': 1}")
+@CompoundIndexes({
+        @CompoundIndex(name = "idx_sesion_examen_estado", def = "{'examenId': 1, 'estadoSesion': 1}"),
+        @CompoundIndex(name = "idx_sesion_examen_estudiante", def = "{'examenId': 1, 'estudianteId': 1}")
+})
 public class SesionSupervision {
     //Parametros de la clase
     @Id

@@ -30,6 +30,10 @@ public class ConfiguracionSeguridad {
                 .csrf(csrf -> csrf.disable())
                 //Le decimos a Spring que no guarde sesiones en memoria, cada petición debe traer su Token en la cabezera para validar
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .headers(headers -> headers
+                        .contentTypeOptions(c -> {})
+                        .cacheControl(c -> {})
+                        .httpStrictTransportSecurity(hsts -> hsts.includeSubDomains(true).maxAgeInSeconds(31536000)))
                 //Configuramos las reglas para las rutas (Endpoints)
                 .authorizeHttpRequests(auth -> auth
                 //Rutas públicas (El Login). Todos pueden entrar aquí sin token y sin 

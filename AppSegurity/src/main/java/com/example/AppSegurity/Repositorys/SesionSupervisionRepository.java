@@ -20,4 +20,8 @@ public interface SesionSupervisionRepository extends MongoRepository<SesionSuper
 
     //Buscar y obtener todas las sesiones de un examen especifico
     List<SesionSupervision> findByExamenId(String examenId);
+
+    // Consultas indexadas por examen+estudiante y examen+estado (evitan traer sesiones de todo el salón)
+    List<SesionSupervision> findByExamenIdAndEstudianteId(String examenId, String estudianteId);
+    List<SesionSupervision> findByExamenIdAndEstadoSesionIn(String examenId, java.util.Collection<EstadoSesion> estados);
 }

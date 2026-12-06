@@ -53,6 +53,7 @@ public class AutenticacionService {
     // Los códigos OTP deben ser impredecibles: SecureRandom, no java.util.Random
     private static final java.security.SecureRandom OTP_ALEATORIO = new java.security.SecureRandom();
     private static final int MAX_INTENTOS_OTP = 5;                 // tras 5 códigos erróneos el OTP se invalida
+    private static final int MAX_CACHE_OTP = 2000;                 // tope de entradas simultáneas en caché OTP
     private static final long ENFRIAMIENTO_OTP_SEGUNDOS = 60;       // mínimo entre dos solicitudes de código al mismo correo
     // Cuánto tiempo después de expirar un token de acceso aún se acepta refrescarlo (sesión de examen continua)
     private static final long VENTANA_REFRESH_HORAS = resolverVentanaRefresh();
@@ -83,6 +84,31 @@ public class AutenticacionService {
     }
 
     private final java.util.concurrent.ConcurrentHashMap<String, OtpInfo> cacheOtp = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Depura OTP vencidos y limita el tamaño de la caché en memoria ante ráfagas sin autenticar. */
+    private void prepararCacheOtpPara(String email) {
+        LocalDateTime ahora = LocalDateTime.now();
+        cacheOtp.entrySet().removeIf(e -> ahora.isAfter(e.getValue().expiracion));
+        if (cacheOtp.size() >= MAX_CACHE_OTP && !cacheOtp.containsKey(email)) {
+            throw new IllegalStateException("Servicio de verificación temporalmente saturado. Intenta de nuevo en unos minutos.");
+        }
+    }
+
+    /** Política mínima compartida: 8+ caracteres, letras y números, sin claves triviales. */
+    private static void exigirClaveSegura(String password) {
+        if (password == null || password.length() < 8) {
+            throw new IllegalArgumentException("La contraseña debe tener al menos 8 caracteres.");
+        }
+        if (!password.matches(".*[A-Za-z].*") || !password.matches(".*[0-9].*")) {
+            throw new IllegalArgumentException("La contraseña debe combinar letras y números.");
+        }
+        String minuscula = password.toLowerCase();
+        for (String trivial : new String[] {"12345678", "123456789", "password1", "contrasena1", "qwerty123", "abc12345"}) {
+            if (minuscula.equals(trivial)) {
+                throw new IllegalArgumentException("Esa contraseña es demasiado común. Elige otra.");
+            }
+        }
+    }
 
     /** Evita que se use el envío de correos como arma: un código nuevo por correo cada ENFRIAMIENTO_OTP_SEGUNDOS. */
     private void exigirEnfriamientoOtp(String email) {
@@ -115,6 +141,9 @@ public class AutenticacionService {
     }
 
     public void solicitarCodigoRegistro(RegistroSolicitudRequest req) {
+        String claveIpOtp = "otp:" + ipDelClienteActual();
+        limitadorPorIp.verificar(claveIpOtp);
+
         if (req == null || req.getEmail() == null || req.getCedula() == null || req.getRol() == null) {
             throw new IllegalArgumentException("Todos los campos obligatorios deben ser diligenciados.");
         }
@@ -162,6 +191,8 @@ public class AutenticacionService {
 
         // 4. Generar código de 6 dígitos numéricos
         exigirEnfriamientoOtp(email);
+        prepararCacheOtpPara(email);
+        limitadorPorIp.registrarFallo(claveIpOtp);
         String codigoOtp = String.format("%06d", OTP_ALEATORIO.nextInt(1000000));
 
         // 5. Guardar en caché con expiración de 10 minutos
@@ -201,9 +232,7 @@ public class AutenticacionService {
             }
 
         // 2. Validar contraseña mínima
-        if (req.getPassword().length() < 6) {
-            throw new IllegalArgumentException("La contraseña debe tener al menos 6 caracteres.");
-        }
+        exigirClaveSegura(req.getPassword());
 
         // 3. Evitar duplicados o sobrescritura de cuentas existentes
         String cedulaLimpia = req.getCedula().trim();
@@ -266,9 +295,7 @@ public class AutenticacionService {
             }
 
         // 2. Validar contraseña mínima
-        if (req.getPassword().length() < 6) {
-            throw new IllegalArgumentException("La contraseña debe tener al menos 6 caracteres.");
-        }
+        exigirClaveSegura(req.getPassword());
 
         // 3. Código profesor y verificación anti-sobrescritura
         String cedulaLimpia = req.getCedula().trim();
@@ -308,6 +335,9 @@ public class AutenticacionService {
     }
 
     public void solicitarCodigoRecuperacion(RecuperarSolicitudRequest req) {
+        String claveIpOtp = "otp:" + ipDelClienteActual();
+        limitadorPorIp.verificar(claveIpOtp);
+
         if (req == null || req.getEmail() == null || req.getEmail().trim().isEmpty()) {
             throw new IllegalArgumentException("El correo institucional es obligatorio.");
         }
@@ -336,6 +366,8 @@ public class AutenticacionService {
 
         // 2. Generar código OTP de 6 dígitos numéricos
         exigirEnfriamientoOtp(email);
+        prepararCacheOtpPara(email);
+        limitadorPorIp.registrarFallo(claveIpOtp);
         String codigoOtp = String.format("%06d", OTP_ALEATORIO.nextInt(1000000));
 
         // 3. Guardar en caché con expiración de 10 minutos
@@ -367,11 +399,12 @@ public class AutenticacionService {
             if (!otpCoincide(email, otpInfo, codigoIngresado)) {
                 throw new IllegalArgumentException("El código de verificación de 6 dígitos es incorrecto.");
             }
+            if (!"RECUPERACION".equals(otpInfo.rol)) {
+                throw new IllegalArgumentException("El código de verificación no corresponde a una solicitud de recuperación.");
+            }
 
-        // 2. Validar contraseña mínima (8 caracteres)
-        if (req.getNuevaPassword().length() < 8) {
-            throw new IllegalArgumentException("La nueva contraseña debe tener al menos 8 caracteres.");
-        }
+        // 2. Validar contraseña mínima
+        exigirClaveSegura(req.getNuevaPassword());
 
         // 3. Actualizar contraseña en la BD
         String nuevoHash = passwordEncoder.encode(req.getNuevaPassword());

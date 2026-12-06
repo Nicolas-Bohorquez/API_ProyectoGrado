@@ -146,8 +146,9 @@ public class SesionSupervisionService {
 
         // Serializa peticiones /iniciar simultáneas del mismo estudiante en el mismo examen (evita doble sesión activa)
         synchronized (candadoDe(locksInicioSesion, examen.getCodigoExamen() + ":" + estudiante.getEstudianteId())) {
-            // Revisar si ya tiene una sesión iniciada para no duplicar tarjetas en el panel del profesor
-            List<SesionSupervision> sesionesPrevias = sesionSupervisionRepository.findByExamenId(examen.getCodigoExamen());
+            // Revisar únicamente las sesiones previas de este estudiante en este examen (consulta indexada O(1) por alumno)
+            List<SesionSupervision> sesionesPrevias = sesionSupervisionRepository
+                    .findByExamenIdAndEstudianteId(examen.getCodigoExamen(), estudiante.getEstudianteId());
             int intentosCompletados = 0;
             boolean accesoBloqueado = false;
             String motivoBloqueo = "";
@@ -790,13 +791,12 @@ public class SesionSupervisionService {
     }
 
     public List<SesionSupervision> obtenerSesionesPorExamen(String examenId, boolean incluirFinalizadas) {
-        List<SesionSupervision> sesiones = sesionSupervisionRepository.findByExamenId(examenId);
-        
-        // En la sala en vivo (incluirFinalizadas=false) conservar INICIADA e INTERRUMPIDA para no ocultar desconexiones
-        if (!incluirFinalizadas) {
-            sesiones.removeIf(s -> s.getEstadoSesion() != EstadoSesion.INICIADA
-                    && s.getEstadoSesion() != EstadoSesion.INTERRUMPIDA);
-        }
+        // En la sala en vivo (incluirFinalizadas=false) filtrar en MongoDB usando idx_sesion_examen_estado
+        List<SesionSupervision> sesiones = incluirFinalizadas
+                ? sesionSupervisionRepository.findByExamenId(examenId)
+                : sesionSupervisionRepository.findByExamenIdAndEstadoSesionIn(
+                        examenId, List.of(EstadoSesion.INICIADA, EstadoSesion.INTERRUMPIDA));
+
         if (sesiones.isEmpty()) {
             return sesiones;
         }
@@ -811,7 +811,7 @@ public class SesionSupervisionService {
 
         java.util.Map<String, List<AlertaEvidencia>> alertasPorSesion = new java.util.HashMap<>();
         if (!sesionIds.isEmpty()) {
-            for (AlertaEvidencia a : alertaEvidenciaRepository.findBySesionIdInOrderByHoraCapturaDesc(sesionIds)) {
+            for (AlertaEvidencia a : alertaEvidenciaRepository.findResumenIntegridadPorSesiones(sesionIds)) {
                 alertasPorSesion.computeIfAbsent(a.getSesionId(), k -> new java.util.ArrayList<>()).add(a);
             }
         }

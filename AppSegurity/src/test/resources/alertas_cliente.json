@@ -1307,6 +1307,30 @@
   "claseAlerta": "ENTORNO",
   "nivelRiesgo": "MEDIO",
   "pidProceso": 0,
+  "nombreProceso": "PATRON_ANALISIS_CONDUCTUAL",
+  "accionTomada": "ADVERTENCIA_MOSTRADA",
+  "detalle": "Descripción de prueba. Motivos: 6 veces fuera de pantalla en 8 min; la más larga de 9 s."
+ },
+ {
+  "claseAlerta": "ENTORNO",
+  "nivelRiesgo": "ALTO",
+  "pidProceso": 0,
+  "nombreProceso": "PATRON_ANALISIS_CONDUCTUAL",
+  "accionTomada": "ADVERTENCIA_MOSTRADA",
+  "detalle": "Descripción de prueba. Motivos: 6 veces fuera de pantalla en 8 min; la más larga de 9 s."
+ },
+ {
+  "claseAlerta": "ENTORNO",
+  "nivelRiesgo": "CRITICO",
+  "pidProceso": 0,
+  "nombreProceso": "PATRON_ANALISIS_CONDUCTUAL",
+  "accionTomada": "ADVERTENCIA_MOSTRADA",
+  "detalle": "Descripción de prueba. Motivos: 6 veces fuera de pantalla en 8 min; la más larga de 9 s."
+ },
+ {
+  "claseAlerta": "ENTORNO",
+  "nivelRiesgo": "MEDIO",
+  "pidProceso": 0,
   "nombreProceso": "PATRON_RIESGO_ACUMULADO",
   "accionTomada": "ADVERTENCIA_MOSTRADA",
   "detalle": "Descripción de prueba. Motivos: 6 veces fuera de pantalla en 8 min; la más larga de 9 s."
